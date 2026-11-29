@@ -15,7 +15,7 @@ import { URL, fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { MAIN } from './main'
 import { getPnpmVersion } from './pnpm'
-import { applyKarinWorkspace, updateYamlFile } from './workspace'
+import { applyKarinWorkspace, readYamlFile, updateYamlFile } from './workspace'
 import type { WorkspaceData } from './workspace'
 
 /**
@@ -405,11 +405,84 @@ const removeFilesIfForced = (dir: string) => {
 }
 
 /**
+ * 如果强制更新工作区包，只删除框架运行时文件
+ * @param dir - 工作区包目录
+ */
+const removeWorkspaceFilesIfForced = (dir: string) => {
+  removeDirectory(path.join(dir, '@karinjs'))
+
+  const envPath = path.join(dir, '.env')
+  if (fs.existsSync(envPath)) {
+    fs.unlinkSync(envPath)
+  }
+}
+
+/**
+ * 比较绝对路径
+ * @param first - 第一个路径
+ * @param second - 第二个路径
+ */
+const isSamePath = (first: string, second: string) => {
+  const firstPath = path.resolve(first)
+  const secondPath = path.resolve(second)
+  return path.relative(firstPath, secondPath) === '' && path.relative(secondPath, firstPath) === ''
+}
+
+/**
+ * 获取当前运行脚本的工作区包目录
+ * pnpm 的 INIT_CWD 可能指向执行过滤命令的工作区根目录
+ */
+const getWorkspacePackageDir = () => {
+  const packageDir = path.resolve(process.cwd())
+  const packageJson = process.env.npm_package_json
+  if (!packageJson || !isSamePath(packageJson, path.join(packageDir, 'package.json'))) return
+  if (fs.existsSync(path.join(packageDir, 'pnpm-workspace.yaml'))) return
+
+  let workspaceRoot = path.dirname(packageDir)
+  while (workspaceRoot !== path.dirname(workspaceRoot)) {
+    const workspaceFile = path.join(workspaceRoot, 'pnpm-workspace.yaml')
+    if (fs.existsSync(workspaceFile)) {
+      const workspace = readYamlFile(workspaceFile)
+      if (!Array.isArray(workspace.packages) || workspace.packages.length === 0) return
+
+      try {
+        const packages = execSync('pnpm --recursive list --depth=-1 --parseable', {
+          cwd: workspaceRoot,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).toString().split(/\r?\n/)
+
+        return packages.some(item => item && isSamePath(item, packageDir)) ? packageDir : undefined
+      } catch {
+        return
+      }
+    }
+
+    workspaceRoot = path.dirname(workspaceRoot)
+  }
+}
+
+/**
  * 入口函数
  * @param force - 是否强制初始化
  * @param dev - 是否开发模式
  */
 export const init = async (force?: boolean) => {
+  const packageDir = getWorkspacePackageDir()
+  if (packageDir) {
+    const isDev = getIsDev(packageDir)
+    if (force) removeWorkspaceFilesIfForced(packageDir)
+    createDir(isDev, packageDir)
+    createConfigFile(packageDir)
+    createOrUpdateEnv(packageDir)
+
+    if (process.env.KARIN_CLI) {
+      console.log('[cli] 初始化完成 请使用 pnpm app 启动项目')
+      process.exit(0)
+    }
+
+    return
+  }
+
   const dir = process.env.INIT_CWD || process.cwd()
   const isDev = getIsDev(dir)
 
