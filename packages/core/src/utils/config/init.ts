@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { URL, fileURLToPath } from 'node:url'
+import dotenv from 'dotenv'
 import { setVersion, setRuntime } from '@/env'
 import { pkg } from '@/utils/config/pkg'
 import { defaultConfig } from './default'
@@ -27,6 +28,7 @@ const env = () => {
       cwd: process.cwd(),
       stdio: 'inherit',
     })
+    dotenv.config({ path: file })
     logger.info(logger.green('初始化成功~'))
   }
 
