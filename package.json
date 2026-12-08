@@ -34,7 +34,7 @@
     "prettier": "^3.5.3",
     "sort-json": "^2.0.1",
     "sort-package-json": "^3.0.0",
-    "terser": "^5.39.0",
+    "terser": "^5.51.3",
     "tsdown": "^0.22.2",
     "tsx": "^4.19.3",
     "typedoc": "0.28.14",
