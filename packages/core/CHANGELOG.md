@@ -1,5 +1,12 @@
 # 更新日志
 
+## [1.18.1](https://github.com/KarinJS/Karin/compare/core-v1.18.0...core-v1.18.1) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* initialize Karin in pnpm workspace packages ([#692](https://github.com/KarinJS/Karin/issues/692)) ([8c87cbc](https://github.com/KarinJS/Karin/commit/8c87cbc6d73016ca1fa5feb7847f94b01c067457))
+
 ## [1.18.0](https://github.com/KarinJS/Karin/compare/core-v1.17.2...core-v1.18.0) (2026-10-06)
 
 
