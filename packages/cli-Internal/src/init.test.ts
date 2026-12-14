@@ -118,18 +118,15 @@ describe('init', () => {
     vi.clearAllMocks()
   })
 
-  const runInit = async (cwd: string, initCwd: string) => {
+  const runInit = async (cwd: string, initCwd: string, withPackageJson = true) => {
     process.chdir(cwd)
     process.env.INIT_CWD = initCwd
-    process.env.npm_package_json = path.join(cwd, 'package.json')
+    if (withPackageJson) {
+      process.env.npm_package_json = path.join(cwd, 'package.json')
+    } else {
+      delete process.env.npm_package_json
+    }
     await init()
-  }
-
-  const mockCliDefaultConfig = () => {
-    vi.spyOn(fs, 'readdirSync').mockImplementation(() => ['config.json'] as unknown as ReturnType<typeof fs.readdirSync>)
-    vi.spyOn(fs, 'copyFileSync').mockImplementation((_source, target) => {
-      fs.writeFileSync(target, '{}')
-    })
   }
 
   it('initializes the filtered workspace package without changing its root or reinstalling dependencies', async () => {
@@ -143,13 +140,15 @@ describe('init', () => {
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
     fs.writeFileSync(path.join(packageDir, 'package.json'), packageManifest)
     vi.mocked(execSync).mockReturnValue(Buffer.from(packageDir))
-    mockCliDefaultConfig()
 
     await runInit(packageDir, dir)
 
     expect(fs.existsSync(path.join(packageDir, '.env'))).toBe(true)
     expect(fs.existsSync(path.join(packageDir, '@karinjs', 'config'))).toBe(true)
     expect(fs.existsSync(path.join(packageDir, '@karinjs', 'config', 'config.json'))).toBe(true)
+    expect(fs.readdirSync(path.join(packageDir, '@karinjs', 'config')).filter(file => file.endsWith('.json'))).toHaveLength(7)
+    expect(fs.existsSync(path.join(packageDir, 'index.mjs'))).toBe(true)
+    expect(fs.readFileSync(path.join(packageDir, 'src', 'app.ts'), 'utf-8')).toBe("import('node-karin/start')")
     expect(fs.existsSync(path.join(dir, '.env'))).toBe(false)
     expect(fs.existsSync(path.join(dir, '@karinjs'))).toBe(false)
     expect(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8')).toBe(rootPackage)
@@ -163,13 +162,33 @@ describe('init', () => {
     expect(execSync).not.toHaveBeenCalledWith('pnpm install --force', expect.anything())
   })
 
+  it('recognizes pnpm 9 filtered run packages without npm_package_json', async () => {
+    const packageDir = path.join(dir, 'packages', 'adapter')
+    const rootPackage = '{"name":"adapter-workspace"}'
+    const workspaceFile = 'packages:\n  - packages/*\n'
+    fs.mkdirSync(packageDir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), rootPackage)
+    fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), workspaceFile)
+    fs.writeFileSync(path.join(packageDir, 'package.json'), '{"name":"adapter"}')
+    vi.mocked(execSync).mockReturnValue(Buffer.from(packageDir))
+
+    await runInit(packageDir, dir, false)
+
+    expect(fs.existsSync(path.join(packageDir, '@karinjs', 'config', 'config.json'))).toBe(true)
+    expect(fs.existsSync(path.join(packageDir, '.env'))).toBe(true)
+    expect(fs.existsSync(path.join(packageDir, 'index.mjs'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, '@karinjs'))).toBe(false)
+    expect(fs.existsSync(path.join(dir, '.env'))).toBe(false)
+    expect(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8')).toBe(rootPackage)
+    expect(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf-8')).toBe(workspaceFile)
+  })
+
   it('recognizes a workspace package when pnpm was started from that package directory', async () => {
     const packageDir = path.join(dir, 'packages', 'adapter')
     fs.mkdirSync(path.join(packageDir, 'src'), { recursive: true })
     fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
     fs.writeFileSync(path.join(packageDir, 'package.json'), '{"name":"adapter"}')
     vi.mocked(execSync).mockReturnValue(Buffer.from(packageDir))
-    mockCliDefaultConfig()
 
     await runInit(packageDir, packageDir)
 
@@ -183,7 +202,7 @@ describe('init', () => {
     expect(execSync).not.toHaveBeenCalledWith('pnpm install --force', expect.anything())
   })
 
-  it('force initialization regenerates package runtime files without deleting its entry point', async () => {
+  it('force initialization preserves entry points and persistent user data', async () => {
     const packageDir = path.join(dir, 'packages', 'adapter')
     const entryPoint = path.join(packageDir, 'src', 'app.ts')
     const packageManifest = '{"name":"adapter"}'
@@ -194,8 +213,11 @@ describe('init', () => {
     fs.mkdirSync(path.join(packageDir, '@karinjs', 'config'), { recursive: true })
     fs.writeFileSync(path.join(packageDir, '@karinjs', 'config', 'config.json'), '{"old":true}')
     fs.writeFileSync(path.join(packageDir, '.env'), 'OLD_VALUE=true')
+    fs.mkdirSync(path.join(packageDir, '@karinjs', 'data'), { recursive: true })
+    fs.writeFileSync(path.join(packageDir, '@karinjs', 'data', 'sentinel.txt'), 'keep-data')
+    fs.mkdirSync(path.join(packageDir, '@karinjs', 'logs'), { recursive: true })
+    fs.writeFileSync(path.join(packageDir, '@karinjs', 'logs', 'sentinel.log'), 'keep-log')
     vi.mocked(execSync).mockReturnValue(Buffer.from(packageDir))
-    mockCliDefaultConfig()
     const originalEntryPoint = fs.readFileSync(entryPoint, 'utf-8')
 
     process.chdir(packageDir)
@@ -205,10 +227,64 @@ describe('init', () => {
 
     expect(fs.readFileSync(entryPoint, 'utf-8')).toBe(originalEntryPoint)
     expect(fs.readFileSync(path.join(packageDir, '.env'), 'utf-8')).toContain('HTTP_ENABLE=true')
-    expect(fs.readFileSync(path.join(packageDir, '.env'), 'utf-8')).not.toContain('OLD_VALUE')
-    expect(fs.readFileSync(path.join(packageDir, '@karinjs', 'config', 'config.json'), 'utf-8')).toBe('{}')
+    expect(fs.readFileSync(path.join(packageDir, '.env'), 'utf-8')).toContain('OLD_VALUE=true')
+    expect(JSON.parse(fs.readFileSync(path.join(packageDir, '@karinjs', 'config', 'config.json'), 'utf-8'))).toMatchObject({ old: true })
+    expect(fs.readFileSync(path.join(packageDir, '@karinjs', 'data', 'sentinel.txt'), 'utf-8')).toBe('keep-data')
+    expect(fs.readFileSync(path.join(packageDir, '@karinjs', 'logs', 'sentinel.log'), 'utf-8')).toBe('keep-log')
     expect(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf-8')).toBe(packageManifest)
     expect(execSync).not.toHaveBeenCalledWith('pnpm install --force', expect.anything())
+  })
+
+  it('refuses to write configuration through a symlink outside the project', async () => {
+    const outside = path.join(dir, 'outside.json')
+    const projectDir = path.join(dir, 'project')
+    fs.mkdirSync(path.join(projectDir, '@karinjs'), { recursive: true })
+    fs.writeFileSync(outside, '{"untouched":true}')
+    fs.symlinkSync(outside, path.join(projectDir, '@karinjs', 'config'))
+    fs.writeFileSync(path.join(projectDir, 'package.json'), '{"name":"unsafe-project"}')
+    process.chdir(projectDir)
+    process.env.INIT_CWD = projectDir
+    process.env.npm_package_json = path.join(projectDir, 'package.json')
+
+    await expect(init()).rejects.toThrow('符号链接')
+    expect(fs.readFileSync(outside, 'utf-8')).toBe('{"untouched":true}')
+  })
+
+  it.each(['.env', '@karinjs/config/config.json'])('refuses a symlinked file even during forced initialization: %s', async (relative) => {
+    const projectDir = path.join(dir, 'project')
+    const target = path.join(projectDir, relative)
+    const outside = path.join(dir, 'outside.txt')
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(outside, '{"untouched":true}')
+    fs.symlinkSync(outside, target)
+    fs.writeFileSync(path.join(projectDir, 'package.json'), '{"name":"unsafe-project"}')
+    process.chdir(projectDir)
+    process.env.INIT_CWD = projectDir
+
+    await expect(init(true)).rejects.toThrow('符号链接')
+    expect(fs.readFileSync(outside, 'utf-8')).toBe('{"untouched":true}')
+    expect(fs.lstatSync(target).isSymbolicLink()).toBe(true)
+  })
+
+  it('preserves standalone entry code, credentials, logs and data when forced', async () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"standalone"}')
+    fs.writeFileSync(path.join(dir, 'index.mjs'), '// custom entry\n')
+    fs.writeFileSync(path.join(dir, '.env'), 'HTTP_AUTH_KEY=existing-key\nHTTP_HOST=192.0.2.1\n')
+    for (const folder of ['data', 'logs', 'resource']) {
+      fs.mkdirSync(path.join(dir, '@karinjs', folder), { recursive: true })
+      fs.writeFileSync(path.join(dir, '@karinjs', folder, 'sentinel'), folder)
+    }
+    process.chdir(dir)
+    process.env.INIT_CWD = dir
+
+    await init(true)
+
+    expect(fs.readFileSync(path.join(dir, 'index.mjs'), 'utf-8')).toBe('// custom entry\n')
+    expect(fs.readFileSync(path.join(dir, '.env'), 'utf-8')).toContain('HTTP_AUTH_KEY=existing-key')
+    expect(fs.readFileSync(path.join(dir, '.env'), 'utf-8')).toContain('HTTP_HOST=192.0.2.1')
+    for (const folder of ['data', 'logs', 'resource']) {
+      expect(fs.readFileSync(path.join(dir, '@karinjs', folder, 'sentinel'), 'utf-8')).toBe(folder)
+    }
   })
 
   it('keeps a package excluded from the enclosing workspace on the standalone initialization path', async () => {
@@ -218,7 +294,6 @@ describe('init', () => {
     fs.writeFileSync(path.join(packageDir, 'package.json'), '{"name":"standalone"}')
     fs.writeFileSync(path.join(packageDir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
     vi.mocked(execSync).mockReturnValue(Buffer.from(path.join(dir, 'packages', 'adapter')))
-    mockCliDefaultConfig()
 
     await runInit(packageDir, packageDir)
 
@@ -236,11 +311,13 @@ describe('init', () => {
     fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"workspace-root"}')
     fs.writeFileSync(workspaceFile, 'packages:\n  - packages/*\n')
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
-    mockCliDefaultConfig()
 
     await runInit(dir, dir)
 
     expect(fs.existsSync(path.join(dir, '.env'))).toBe(true)
+    const env = fs.readFileSync(path.join(dir, '.env'), 'utf-8')
+    expect(env).toContain('HTTP_HOST=0.0.0.0')
+    expect(env.match(/HTTP_AUTH_KEY=([a-f0-9]{64})/)?.[1]).toHaveLength(64)
     expect(fs.existsSync(path.join(dir, '.npmrc'))).toBe(true)
     expect(execSync).toHaveBeenCalledWith('pnpm install --force', {
       stdio: 'inherit',
@@ -251,7 +328,6 @@ describe('init', () => {
   it('keeps the existing initialization flow for a standalone project', async () => {
     fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"standalone"}')
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
-    mockCliDefaultConfig()
 
     await runInit(dir, dir)
 

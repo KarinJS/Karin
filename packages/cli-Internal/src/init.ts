@@ -13,9 +13,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { URL, fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { MAIN } from './main'
 import { getPnpmVersion } from './pnpm'
-import { applyKarinWorkspace, readYamlFile, updateYamlFile } from './workspace'
+import { applyKarinWorkspace, updateYamlFile } from './workspace'
 import type { WorkspaceData } from './workspace'
 
 /**
@@ -51,6 +52,46 @@ const removeDirectory = (dirPath: string) => {
   }
 }
 
+/** 拒绝初始化时跟随项目目录内的符号链接写入项目外文件。 */
+const assertSafeProjectPath = (dir: string, target: string) => {
+  const root = path.resolve(dir)
+  const relative = path.relative(root, path.resolve(target))
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error(`初始化目标必须位于项目目录内: ${target}`)
+  }
+
+  let current = fs.realpathSync(root)
+  for (const segment of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment)
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) {
+        throw new Error(`初始化拒绝写入符号链接路径: ${target}`)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') break
+      throw error
+    }
+  }
+}
+
+/** 以同目录临时文件替换内容，避免读者看到写入一半的配置文件。 */
+const writeFileAtomically = (file: string, content: string) => {
+  const existing = fs.existsSync(file) ? fs.statSync(file) : undefined
+  const temp = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  )
+
+  try {
+    fs.writeFileSync(temp, content, { mode: existing?.mode })
+    if (existing) fs.chmodSync(temp, existing.mode & 0o777)
+    fs.renameSync(temp, file)
+  } catch (error) {
+    fs.rmSync(temp, { force: true })
+    throw error
+  }
+}
+
 /**
  * 创建基本目录
  * @param isDev - 是否处于开发环境
@@ -68,6 +109,7 @@ const createDir = (isDev: boolean, dir: string) => {
 
   list.forEach(item => {
     const dirPath = path.join(dir, '@karinjs', item)
+    assertSafeProjectPath(dir, dirPath)
     if (!fs.existsSync(dirPath)) {
       fs.mkdirSync(dirPath, { recursive: true })
     }
@@ -76,6 +118,7 @@ const createDir = (isDev: boolean, dir: string) => {
   if (isDev) return
 
   const example = path.join(dir, 'plugins', 'karin-plugin-example')
+  assertSafeProjectPath(dir, example)
   if (!fs.existsSync(example)) {
     fs.mkdirSync(example, { recursive: true })
   }
@@ -104,12 +147,13 @@ const npmrc = (dir: string) => {
   ]
 
   const npmrc = path.join(dir, '.npmrc')
+  assertSafeProjectPath(dir, npmrc)
   if (!fs.existsSync(npmrc)) {
-    fs.writeFileSync(npmrc, list.join('\n'))
+    writeFileAtomically(npmrc, list.join('\n'))
     return
   }
 
-  const data = fs.readFileSync(npmrc, 'utf-8')
+  let data = fs.readFileSync(npmrc, 'utf-8')
   const dataLines = data.split('\n').map(line => line.trim())
 
   const newEntries = list.filter(item => {
@@ -124,12 +168,13 @@ const npmrc = (dir: string) => {
 
   /** 如果存在package-lock=false 则删除 */
   if (data.includes('package-lock=false')) {
-    fs.writeFileSync(npmrc, data.replace(/^package-lock=false.*\n?/gm, ''))
+    data = data.replace(/^package-lock=false.*\n?/gm, '')
+    writeFileAtomically(npmrc, data)
   }
 
   /** 写入配置 */
   if (newEntries.length > 0) {
-    fs.appendFileSync(npmrc, '\n' + newEntries.join('\n'))
+    writeFileAtomically(npmrc, `${data}\n${newEntries.join('\n')}`)
   }
 }
 
@@ -142,6 +187,7 @@ const pnpmfile = (isDev: boolean, dir: string) => {
   if (isDev) return
 
   const pnpmfile = path.join(dir, '.pnpmfile.cjs')
+  assertSafeProjectPath(dir, pnpmfile)
   if (fs.existsSync(pnpmfile)) return
 
   const content = [
@@ -159,7 +205,7 @@ const pnpmfile = (isDev: boolean, dir: string) => {
     '}',
   ].join('\n')
 
-  fs.writeFileSync(pnpmfile, content)
+  writeFileAtomically(pnpmfile, content)
 }
 
 /**
@@ -167,7 +213,7 @@ const pnpmfile = (isDev: boolean, dir: string) => {
  * @param dir - 目标目录
  */
 const createOrUpdateEnv = (dir: string) => {
-  /** 生成随机6位字母key */
+  /** 生成密码学安全的随机鉴权密钥 */
   const generateRandomKey = (type: 'http' | 'ws') => {
     if (type === 'http' && process.env.HTTP_AUTH_KEY) {
       return process.env.HTTP_AUTH_KEY
@@ -176,10 +222,7 @@ const createOrUpdateEnv = (dir: string) => {
       return process.env.WS_SERVER_AUTH_KEY
     }
 
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890'
-    return Array.from({ length: 6 }, () => {
-      return chars.charAt(Math.floor(Math.random() * chars.length))
-    }).join('')
+    return randomBytes(32).toString('hex')
   }
 
   const envData = [
@@ -222,8 +265,9 @@ const createOrUpdateEnv = (dir: string) => {
   ]
 
   const env = path.join(dir, '.env')
+  assertSafeProjectPath(dir, env)
   if (!fs.existsSync(env)) {
-    fs.writeFileSync(env, envData.join('\n'))
+    writeFileAtomically(env, envData.join('\n'))
     return
   }
 
@@ -235,7 +279,7 @@ const createOrUpdateEnv = (dir: string) => {
   })
 
   if (newEntries.length > 0) {
-    fs.appendFileSync(env, '\n' + newEntries.join('\n'))
+    writeFileAtomically(env, `${value}\n${newEntries.join('\n')}`)
   }
 }
 
@@ -248,6 +292,7 @@ const createOrUpdateEnv = (dir: string) => {
  */
 export const createWorkspace = (isDev: boolean, dir: string) => {
   const workspace = path.join(dir, 'pnpm-workspace.yaml')
+  assertSafeProjectPath(dir, workspace)
   const version = getPnpmVersion()
   updateYamlFile<WorkspaceData>(workspace, data => applyKarinWorkspace(data, { isDev, version }))
 }
@@ -259,7 +304,11 @@ export const createWorkspace = (isDev: boolean, dir: string) => {
 const createConfigFile = (dir: string) => {
   /* @vite-ignore */
   const pkgDir = fileURLToPath(new URL('../..', import.meta.url))
-  const defCfg = path.join(pkgDir, 'default', 'config')
+  const defCfgCandidates = [
+    path.join(pkgDir, 'default', 'config'),
+    path.resolve(pkgDir, 'core', 'default', 'config'),
+  ]
+  const defCfg = defCfgCandidates.find(candidate => fs.existsSync(candidate)) || defCfgCandidates[0]
   /** 读取默认目录下的所有json文件 遍历复制到目标目录 */
   const files = fs.readdirSync(defCfg)
   files.forEach(file => {
@@ -271,9 +320,10 @@ const createConfigFile = (dir: string) => {
     const targetPath = path.join(dir, '@karinjs', 'config')
     /** 目标配置文件路径 */
     const targetFile = path.join(targetPath, file)
+    assertSafeProjectPath(dir, targetFile)
     /** 如果目标配置文件不存在，则复制默认配置文件 */
     if (!fs.existsSync(targetFile)) {
-      fs.copyFileSync(filePath, targetFile)
+      writeFileAtomically(targetFile, fs.readFileSync(filePath, 'utf-8'))
       return
     }
 
@@ -289,7 +339,7 @@ const createConfigFile = (dir: string) => {
      */
     if (Array.isArray(defParsed)) {
       if (!Array.isArray(targetParsed)) {
-        fs.writeFileSync(targetFile, JSON.stringify(defParsed, null, 2))
+        writeFileAtomically(targetFile, JSON.stringify(defParsed, null, 2))
       }
       return
     }
@@ -299,7 +349,7 @@ const createConfigFile = (dir: string) => {
       mergedData.apps[0].script = 'index.mjs'
     }
 
-    fs.writeFileSync(targetFile, JSON.stringify(mergedData, null, 2))
+    writeFileAtomically(targetFile, JSON.stringify(mergedData, null, 2))
   })
 }
 
@@ -310,6 +360,7 @@ const createConfigFile = (dir: string) => {
  */
 const modifyPackageJson = (isDev: boolean, dir: string) => {
   const pkgDir = path.join(dir, 'package.json')
+  assertSafeProjectPath(dir, pkgDir)
   const pkg = (() => {
     try {
       return JSON.parse(fs.readFileSync(pkgDir, 'utf-8'))
@@ -351,7 +402,7 @@ const modifyPackageJson = (isDev: boolean, dir: string) => {
    */
   if (pkg.devEngines) delete pkg.devEngines
   if (typeof pkg.packageManager === 'string' && pkg.packageManager.startsWith('pnpm@')) delete pkg.packageManager
-  fs.writeFileSync(pkgDir, JSON.stringify(pkg, null, 2))
+  writeFileAtomically(pkgDir, JSON.stringify(pkg, null, 2))
   return pkg
 }
 
@@ -363,15 +414,19 @@ const modifyPackageJson = (isDev: boolean, dir: string) => {
 const createEntryFile = (isDev: boolean, dir: string) => {
   /** 处于开发环境 */
   if (isDev) {
-    if (fs.existsSync(`${dir}/src`)) {
-      fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'import(\'node-karin/start\')')
-      return
+    if (fs.existsSync(path.join(dir, 'src'))) {
+      const devEntry = path.join(dir, 'src', 'app.ts')
+      assertSafeProjectPath(dir, devEntry)
+      if (!fs.existsSync(devEntry)) {
+        writeFileAtomically(devEntry, "import('node-karin/start')")
+      }
     }
   }
 
   const entryFile = path.join(dir, 'index.mjs')
+  assertSafeProjectPath(dir, entryFile)
   if (fs.existsSync(entryFile)) return
-  fs.writeFileSync(entryFile, `(() => {
+  writeFileAtomically(entryFile, `(() => {
   import('node-karin/start')
 })()
 `)
@@ -382,26 +437,10 @@ const createEntryFile = (isDev: boolean, dir: string) => {
  * @param dir - 目标目录
  */
 const removeFilesIfForced = (dir: string) => {
-  // 删除 @karinjs 目录
-  removeDirectory(path.join(dir, '@karinjs'))
-
-  // 删除 .pnpmfile.cjs 文件
-  const pnpmfilePath = path.join(dir, '.pnpmfile.cjs')
-  if (fs.existsSync(pnpmfilePath)) {
-    fs.unlinkSync(pnpmfilePath)
-  }
-
-  // 删除入口文件 index.mjs
-  const entryFilePath = path.join(dir, 'index.mjs')
-  if (fs.existsSync(entryFilePath)) {
-    fs.unlinkSync(entryFilePath)
-  }
-
-  // 删除 .env 文件
-  const envPath = path.join(dir, '.env')
-  if (fs.existsSync(envPath)) {
-    fs.unlinkSync(envPath)
-  }
+  // 只清理可再生成的临时状态，保留配置、凭据、业务数据、日志与入口代码。
+  const tempPath = path.join(dir, '@karinjs', 'temp')
+  assertSafeProjectPath(dir, tempPath)
+  removeDirectory(tempPath)
 }
 
 /**
@@ -409,12 +448,7 @@ const removeFilesIfForced = (dir: string) => {
  * @param dir - 工作区包目录
  */
 const removeWorkspaceFilesIfForced = (dir: string) => {
-  removeDirectory(path.join(dir, '@karinjs'))
-
-  const envPath = path.join(dir, '.env')
-  if (fs.existsSync(envPath)) {
-    fs.unlinkSync(envPath)
-  }
+  removeFilesIfForced(dir)
 }
 
 /**
@@ -422,42 +456,59 @@ const removeWorkspaceFilesIfForced = (dir: string) => {
  * @param first - 第一个路径
  * @param second - 第二个路径
  */
-const isSamePath = (first: string, second: string) => {
+export const isSamePath = (first: string, second: string) => {
   const firstPath = path.resolve(first)
   const secondPath = path.resolve(second)
   return path.relative(firstPath, secondPath) === '' && path.relative(secondPath, firstPath) === ''
 }
 
+export interface WorkspaceContext {
+  root: string
+  packageDir?: string
+  candidateDir?: string
+}
+
+/** 查找当前目录所在的 pnpm workspace 根目录。 */
+const findWorkspaceRoot = (dir: string) => {
+  let root = path.resolve(dir)
+  while (root !== path.dirname(root)) {
+    if (fs.existsSync(path.join(root, 'pnpm-workspace.yaml'))) return root
+    root = path.dirname(root)
+  }
+}
+
 /**
- * 获取当前运行脚本的工作区包目录
- * pnpm 的 INIT_CWD 可能指向执行过滤命令的工作区根目录
+ * 识别 pnpm workspace 中的当前包。
+ * 不依赖 npm_package_json，因为 pnpm 的 filter exec 和部分 pnpm run 版本不会提供它。
  */
-const getWorkspacePackageDir = () => {
-  const packageDir = path.resolve(process.cwd())
-  const packageJson = process.env.npm_package_json
-  if (!packageJson || !isSamePath(packageJson, path.join(packageDir, 'package.json'))) return
-  if (fs.existsSync(path.join(packageDir, 'pnpm-workspace.yaml'))) return
+export const getWorkspaceContext = (cwd = process.cwd()): WorkspaceContext | undefined => {
+  const currentDir = path.resolve(cwd)
+  const root = findWorkspaceRoot(currentDir)
+  if (!root) return
+  if (isSamePath(root, currentDir)) return { root }
 
-  let workspaceRoot = path.dirname(packageDir)
-  while (workspaceRoot !== path.dirname(workspaceRoot)) {
-    const workspaceFile = path.join(workspaceRoot, 'pnpm-workspace.yaml')
-    if (fs.existsSync(workspaceFile)) {
-      const workspace = readYamlFile(workspaceFile)
-      if (!Array.isArray(workspace.packages) || workspace.packages.length === 0) return
+  const candidates: string[] = []
+  let candidate = currentDir
+  while (!isSamePath(candidate, root)) {
+    const relative = path.relative(root, candidate)
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) break
+    if (fs.existsSync(path.join(candidate, 'package.json'))) candidates.push(candidate)
+    const parent = path.dirname(candidate)
+    if (isSamePath(parent, root)) break
+    candidate = parent
+  }
 
-      try {
-        const packages = execSync('pnpm --recursive list --depth=-1 --parseable', {
-          cwd: workspaceRoot,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).toString().split(/\r?\n/)
+  if (candidates.length === 0) return { root }
 
-        return packages.some(item => item && isSamePath(item, packageDir)) ? packageDir : undefined
-      } catch {
-        return
-      }
-    }
-
-    workspaceRoot = path.dirname(workspaceRoot)
+  try {
+    const packages = execSync('pnpm --recursive list --depth=-1 --parseable', {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString().split(/\r?\n/)
+    const packageDir = candidates.find(dir => packages.some(item => item && isSamePath(item, dir)))
+    return { root, packageDir, candidateDir: candidates[0] }
+  } catch {
+    return { root, candidateDir: candidates[0] }
   }
 }
 
@@ -467,13 +518,15 @@ const getWorkspacePackageDir = () => {
  * @param dev - 是否开发模式
  */
 export const init = async (force?: boolean) => {
-  const packageDir = getWorkspacePackageDir()
+  const workspace = getWorkspaceContext()
+  const packageDir = workspace?.packageDir
   if (packageDir) {
     const isDev = getIsDev(packageDir)
     if (force) removeWorkspaceFilesIfForced(packageDir)
     createDir(isDev, packageDir)
     createConfigFile(packageDir)
     createOrUpdateEnv(packageDir)
+    createEntryFile(isDev, packageDir)
 
     if (process.env.KARIN_CLI) {
       console.log('[cli] 初始化完成 请使用 pnpm app 启动项目')
@@ -483,7 +536,10 @@ export const init = async (force?: boolean) => {
     return
   }
 
-  const dir = process.env.INIT_CWD || process.cwd()
+  // INIT_CWD 通常指向过滤命令的 workspace 根目录，不能覆盖当前包目录。
+  const dir = workspace
+    ? path.resolve(workspace.candidateDir || process.cwd())
+    : path.resolve(process.env.INIT_CWD || process.cwd())
   const isDev = getIsDev(dir)
 
   // 如果是强制更新，先删除指定的文件和目录
