@@ -3,11 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { execSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getPnpmVersion } from './pnpm'
+import { getPnpmEngineStrict, getPnpmVersion } from './pnpm'
 import { createWorkspace, init } from './init'
 import { BUILD_DEPENDENCIES, parseVersion, readYamlFile } from './workspace'
 
-vi.mock('./pnpm', () => ({ getPnpmVersion: vi.fn() }))
+vi.mock('./pnpm', () => ({ getPnpmEngineStrict: vi.fn(), getPnpmVersion: vi.fn() }))
 vi.mock('node:child_process', () => ({ execSync: vi.fn() }))
 
 const mockPnpm = (version: string | null) => {
@@ -59,6 +59,15 @@ describe('createWorkspace', () => {
     expect(data.minimumReleaseAge).toBe(1440)
     expect(data.blockExoticSubdeps).toBe(false)
     expect(fs.readFileSync(file, 'utf-8')).toContain('# 用户注释')
+  })
+
+  it('pnpm 11+ 保留用户全局 engineStrict 设置', () => {
+    mockPnpm('12.9.1')
+    vi.mocked(getPnpmEngineStrict).mockReturnValue(true)
+
+    createWorkspace(false, dir)
+
+    expect(readYamlFile(file)).not.toHaveProperty('engineStrict')
   })
 
   it('pnpm 10: 保留 onlyBuiltDependencies 并补全内置构建依赖', () => {

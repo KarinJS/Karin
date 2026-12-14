@@ -15,7 +15,7 @@ import { URL, fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { MAIN } from './main'
-import { getPnpmVersion } from './pnpm'
+import { getPnpmEngineStrict, getPnpmVersion } from './pnpm'
 import { applyKarinWorkspace, updateYamlFile } from './workspace'
 import type { WorkspaceData } from './workspace'
 
@@ -294,7 +294,8 @@ export const createWorkspace = (isDev: boolean, dir: string) => {
   const workspace = path.join(dir, 'pnpm-workspace.yaml')
   assertSafeProjectPath(dir, workspace)
   const version = getPnpmVersion()
-  updateYamlFile<WorkspaceData>(workspace, data => applyKarinWorkspace(data, { isDev, version }))
+  const engineStrict = version && version.major >= 11 ? getPnpmEngineStrict() : undefined
+  updateYamlFile<WorkspaceData>(workspace, data => applyKarinWorkspace(data, { isDev, version, engineStrict }))
 }
 
 /**

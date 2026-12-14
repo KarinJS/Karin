@@ -88,6 +88,18 @@ describe('applyBuildCompat', () => {
     expect(data.engineStrict).toBe(true)
   })
 
+  it('用户全局启用严格 engines 时不添加 workspace 覆盖', () => {
+    const data = applyBuildCompat({}, v('11.0.0'), true)
+
+    expect(data).not.toHaveProperty('engineStrict')
+  })
+
+  it('无法读取用户 engines 设置时不添加 workspace 覆盖', () => {
+    const data = applyBuildCompat({}, v('11.0.0'), null)
+
+    expect(data).not.toHaveProperty('engineStrict')
+  })
+
   it('保留使用环境变量表达式的 engineStrict', () => {
     const expression = ['$', '{STRICT_ENGINES}'].join('')
     const data = applyBuildCompat({ engineStrict: expression }, v('11.0.0'))

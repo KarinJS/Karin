@@ -50,6 +50,8 @@ export interface WorkspaceData {
   [key: string]: unknown
 }
 
+export type EffectiveEngineStrict = boolean | null
+
 /**
  * 是否为普通对象
  * @param value - 值
@@ -92,12 +94,17 @@ export const isVersionAtLeast = (version: Version | null, major: number, minor =
  * - 内置构建依赖与 onlyBuiltDependencies 中的条目统一迁移到 allowBuilds 用户显式设为 false 的保持不变
  * - pnpm 11+ 不再读取 onlyBuiltDependencies 迁移后移除该字段
  * - pnpm <= 10 或版本未知时保留 onlyBuiltDependencies 并与 allowBuilds 保持一致
- * - pnpm 11+ 将 engineStrict 写入工作区配置，避免用户级严格 engines 设置阻断已验证的 Node 版本
+ * - pnpm 11+ 在用户未启用严格 engines 且未显式配置时写入 engineStrict=false
  * - strictDepBuilds、minimumReleaseAge、blockExoticSubdeps 仅在未配置时写入 不覆盖用户的取值
  * @param data - pnpm-workspace.yaml 内容 会被直接修改
  * @param version - 当前pnpm版本 未知时传null
+ * @param effectiveEngineStrict - 用户当前生效的严格 engines 设置 null 表示无法读取
  */
-export const applyBuildCompat = (data: WorkspaceData, version: Version | null): WorkspaceData => {
+export const applyBuildCompat = (
+  data: WorkspaceData,
+  version: Version | null,
+  effectiveEngineStrict?: EffectiveEngineStrict
+): WorkspaceData => {
   const allowBuilds: Record<string, boolean> = isPlainObject(data.allowBuilds) ? { ...data.allowBuilds } : {}
   const onlyBuilt = Array.isArray(data.onlyBuiltDependencies)
     ? data.onlyBuiltDependencies.filter((dep): dep is string => typeof dep === 'string' && !!dep)
@@ -110,7 +117,9 @@ export const applyBuildCompat = (data: WorkspaceData, version: Version | null): 
 
   if (version && version.major >= 11) {
     delete data.onlyBuiltDependencies
-    if (!Object.hasOwn(data, 'engineStrict')) data.engineStrict = false
+    if (!Object.hasOwn(data, 'engineStrict') && effectiveEngineStrict !== true && effectiveEngineStrict !== null) {
+      data.engineStrict = false
+    }
   } else {
     data.onlyBuiltDependencies = dedupe([...onlyBuilt, ...Object.keys(allowBuilds)])
       .filter(dep => allowBuilds[dep] === true)
@@ -160,7 +169,7 @@ const KEY_ORDER = [
  */
 export const applyKarinWorkspace = (
   data: WorkspaceData,
-  options: { isDev: boolean, version: Version | null }
+  options: { isDev: boolean, version: Version | null, engineStrict?: EffectiveEngineStrict }
 ): WorkspaceData => {
   if (typeof data.lockfile !== 'boolean') {
     data.lockfile = false
@@ -180,7 +189,7 @@ export const applyKarinWorkspace = (
   const publicHoistPattern = Array.isArray(data.publicHoistPattern) ? data.publicHoistPattern : []
   data.publicHoistPattern = dedupe(['*sqlite3*', '*express*', ...publicHoistPattern])
 
-  applyBuildCompat(data, options.version)
+  applyBuildCompat(data, options.version, options.engineStrict)
 
   const result: WorkspaceData = {}
   for (const key of KEY_ORDER) {

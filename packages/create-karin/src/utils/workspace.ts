@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 /** 与 karin init 共用同一份实现 (打包时内联) 避免两处维护构建依赖列表与兼容配置 */
 import { applyKarinWorkspace, updateYamlFile } from '../../../cli-Internal/src/workspace'
+import { getPnpmEngineStrict } from '../../../cli-Internal/src/pnpm'
 import type { Version, WorkspaceData } from '../../../cli-Internal/src/workspace'
 
 /**
@@ -16,7 +17,8 @@ import type { Version, WorkspaceData } from '../../../cli-Internal/src/workspace
  */
 export const prepareWorkspace = (dir: string, version: Version | null, isDev = false) => {
   const file = path.join(dir, 'pnpm-workspace.yaml')
-  return updateYamlFile<WorkspaceData>(file, data => applyKarinWorkspace(data, { isDev, version }))
+  const engineStrict = version && version.major >= 11 ? getPnpmEngineStrict() : undefined
+  return updateYamlFile<WorkspaceData>(file, data => applyKarinWorkspace(data, { isDev, version, engineStrict }))
 }
 
 /**
