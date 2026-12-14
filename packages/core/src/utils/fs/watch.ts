@@ -49,13 +49,13 @@ const reload = <T>(
     let retries = 0
 
     try {
+      const oldData = requireFileSync<T>(file, { ...options, force: false, readCache: true })
+
       while (state.active) {
         const revision = state.revision
-        let oldData: T
         let newData: T
 
         try {
-          oldData = requireFileSync<T>(file, { ...options, force: false, readCache: true })
           // Parsing happens before requireFileSync updates its cache. If it throws,
           // the previously cached value remains available for the next attempt.
           newData = requireFileSync<T>(file, { ...options, force: true })

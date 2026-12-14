@@ -183,6 +183,26 @@ describe('init', () => {
     expect(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf-8')).toBe(workspaceFile)
   })
 
+  it('stops before writing when workspace package discovery fails', async () => {
+    const packageDir = path.join(dir, 'packages', 'adapter')
+    const rootPackage = '{"name":"adapter-workspace"}'
+    const packageManifest = '{"name":"adapter","type":"commonjs"}'
+    fs.mkdirSync(packageDir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), rootPackage)
+    fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+    fs.writeFileSync(path.join(packageDir, 'package.json'), packageManifest)
+    vi.mocked(execSync).mockImplementation(() => {
+      throw new Error('pnpm is unavailable')
+    })
+
+    await expect(runInit(packageDir, dir)).rejects.toThrow('无法确认当前目录是否属于 pnpm workspace')
+
+    expect(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8')).toBe(rootPackage)
+    expect(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf-8')).toBe(packageManifest)
+    expect(fs.existsSync(path.join(packageDir, '@karinjs'))).toBe(false)
+    expect(fs.existsSync(path.join(packageDir, '.env'))).toBe(false)
+  })
+
   it('recognizes a workspace package when pnpm was started from that package directory', async () => {
     const packageDir = path.join(dir, 'packages', 'adapter')
     fs.mkdirSync(path.join(packageDir, 'src'), { recursive: true })
@@ -285,6 +305,22 @@ describe('init', () => {
     for (const folder of ['data', 'logs', 'resource']) {
       expect(fs.readFileSync(path.join(dir, '@karinjs', folder, 'sentinel'), 'utf-8')).toBe(folder)
     }
+  })
+
+  it('backs up invalid configuration and restores defaults during forced initialization', async () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"standalone"}')
+    fs.mkdirSync(path.join(dir, '@karinjs', 'config'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '@karinjs', 'config', 'config.json'), '{invalid json')
+    process.chdir(dir)
+    process.env.INIT_CWD = dir
+
+    await init(true)
+
+    const config = path.join(dir, '@karinjs', 'config', 'config.json')
+    const backups = fs.readdirSync(path.dirname(config)).filter(file => file.startsWith('.config.json.invalid-'))
+    expect(JSON.parse(fs.readFileSync(config, 'utf-8'))).toBeDefined()
+    expect(backups).toHaveLength(1)
+    expect(fs.readFileSync(path.join(path.dirname(config), backups[0]!), 'utf-8')).toBe('{invalid json')
   })
 
   it('keeps a package excluded from the enclosing workspace on the standalone initialization path', async () => {

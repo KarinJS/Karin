@@ -24,6 +24,7 @@ describe('initConfig', () => {
     process.chdir(dir)
     process.env.EBV_FILE = '.env'
     Reflect.deleteProperty(process.env, 'HTTP_PORT')
+    Reflect.deleteProperty(process.env, 'HTTP_HOST')
     process.env.NODE_ENV = 'development'
     global.logger = {
       error: vi.fn(),

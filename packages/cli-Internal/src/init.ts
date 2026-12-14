@@ -301,7 +301,7 @@ export const createWorkspace = (isDev: boolean, dir: string) => {
  * 生成配置文件
  * @param dir - 目标目录
  */
-const createConfigFile = (dir: string) => {
+const createConfigFile = (dir: string, force = false) => {
   /* @vite-ignore */
   const pkgDir = fileURLToPath(new URL('../..', import.meta.url))
   const defCfgCandidates = [
@@ -329,9 +329,22 @@ const createConfigFile = (dir: string) => {
 
     /** 如果已存在 则合并一下配置 */
     const defData = fs.readFileSync(filePath, 'utf-8')
-    const targetData = fs.readFileSync(targetFile, 'utf-8')
     const defParsed = JSON.parse(defData)
-    const targetParsed = JSON.parse(targetData)
+    let targetParsed: unknown
+    try {
+      targetParsed = JSON.parse(fs.readFileSync(targetFile, 'utf-8'))
+    } catch (error) {
+      if (!force) throw error
+
+      const backup = path.join(
+        path.dirname(targetFile),
+        `.${path.basename(targetFile)}.invalid-${Date.now()}-${randomBytes(4).toString('hex')}.bak`
+      )
+      assertSafeProjectPath(dir, backup)
+      fs.renameSync(targetFile, backup)
+      writeFileAtomically(targetFile, defData)
+      return
+    }
 
     /**
      * 如果默认配置是数组类型 (如 privates.json、groups.json)
@@ -344,7 +357,8 @@ const createConfigFile = (dir: string) => {
       return
     }
 
-    const mergedData = { ...defParsed, ...targetParsed }
+    const targetObject = targetParsed !== null && typeof targetParsed === 'object' ? targetParsed : {}
+    const mergedData = { ...defParsed, ...targetObject }
     if (file.includes('pm2.json')) {
       mergedData.apps[0].script = 'index.mjs'
     }
@@ -507,8 +521,8 @@ export const getWorkspaceContext = (cwd = process.cwd()): WorkspaceContext | und
     }).toString().split(/\r?\n/)
     const packageDir = candidates.find(dir => packages.some(item => item && isSamePath(item, dir)))
     return { root, packageDir, candidateDir: candidates[0] }
-  } catch {
-    return { root, candidateDir: candidates[0] }
+  } catch (error) {
+    throw new Error(`无法确认当前目录是否属于 pnpm workspace: ${root}`, { cause: error })
   }
 }
 
@@ -524,7 +538,7 @@ export const init = async (force?: boolean) => {
     const isDev = getIsDev(packageDir)
     if (force) removeWorkspaceFilesIfForced(packageDir)
     createDir(isDev, packageDir)
-    createConfigFile(packageDir)
+    createConfigFile(packageDir, force)
     createOrUpdateEnv(packageDir)
     createEntryFile(isDev, packageDir)
 
@@ -549,7 +563,7 @@ export const init = async (force?: boolean) => {
 
   createDir(isDev, dir)
   createWorkspace(isDev, dir)
-  createConfigFile(dir)
+  createConfigFile(dir, force)
   modifyPackageJson(isDev, dir)
   npmrc(dir)
   pnpmfile(isDev, dir)

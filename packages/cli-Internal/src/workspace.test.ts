@@ -56,6 +56,7 @@ describe('applyBuildCompat', () => {
 
     expect(data).not.toHaveProperty('onlyBuiltDependencies')
     expect(data.allowBuilds).toMatchObject({ sharp: true, 'better-sqlite3': true })
+    expect(data.engineStrict).toBe(false)
     for (const dep of BUILD_DEPENDENCIES) {
       expect(data.allowBuilds![dep]).toBe(true)
     }
@@ -78,6 +79,13 @@ describe('applyBuildCompat', () => {
     const data = applyBuildCompat({ onlyBuiltDependencies: ['better-sqlite3'] }, null)
     expect(data.onlyBuiltDependencies).toContain('better-sqlite3')
     expect(data.onlyBuiltDependencies).toEqual(expect.arrayContaining(BUILD_DEPENDENCIES))
+    expect(data).not.toHaveProperty('engineStrict')
+  })
+
+  it('不覆盖用户显式设置的 engineStrict', () => {
+    const data = applyBuildCompat({ engineStrict: true }, v('11.0.0'))
+
+    expect(data.engineStrict).toBe(true)
   })
 
   it('用户显式设为 false 的内置依赖保持不变', () => {
@@ -108,6 +116,7 @@ describe('applyKarinWorkspace', () => {
       'packages',
       'publicHoistPattern',
       'allowBuilds',
+      'engineStrict',
       'strictDepBuilds',
       'minimumReleaseAge',
       'blockExoticSubdeps',

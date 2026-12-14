@@ -86,6 +86,29 @@ describe('watch', () => {
     expect(requireFileSync(file, { readCache: true })).toEqual({ value: 'new' })
   })
 
+  it('keeps the original old value when the cache is read during retry backoff', async () => {
+    vi.useFakeTimers()
+    fs.writeFileSync(file, '{"value":"old"}')
+    const oldValue = requireFileSync<{ value: string }>(file, { type: 'json', ex: 0 })
+    const handle = watch(file, (oldData, newData) => onChange(oldData, newData), {
+      type: 'json',
+      ex: 0,
+      force: true,
+    })
+    stopWatching = () => handle.close()
+
+    fs.writeFileSync(file, '{"value":')
+    handle.watcher.emit('change', file)
+    await vi.advanceTimersByTimeAsync(1)
+
+    fs.writeFileSync(file, '{"value":"new"}')
+    expect(handle.value).toEqual({ value: 'new' })
+    await vi.advanceTimersByTimeAsync(25)
+
+    expect(onChange).toHaveBeenCalledOnce()
+    expect(onChange).toHaveBeenCalledWith(oldValue, { value: 'new' })
+  })
+
   it('keeps the old cache when a change cannot read the file and reloads after it returns', async () => {
     vi.useFakeTimers()
     fs.writeFileSync(file, '{"value":"old"}')

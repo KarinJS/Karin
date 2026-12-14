@@ -43,6 +43,7 @@ export interface WorkspaceData {
   publicHoistPattern?: string[]
   onlyBuiltDependencies?: string[]
   allowBuilds?: Record<string, boolean>
+  engineStrict?: boolean
   strictDepBuilds?: boolean
   minimumReleaseAge?: number
   blockExoticSubdeps?: boolean
@@ -91,6 +92,7 @@ export const isVersionAtLeast = (version: Version | null, major: number, minor =
  * - 内置构建依赖与 onlyBuiltDependencies 中的条目统一迁移到 allowBuilds 用户显式设为 false 的保持不变
  * - pnpm 11+ 不再读取 onlyBuiltDependencies 迁移后移除该字段
  * - pnpm <= 10 或版本未知时保留 onlyBuiltDependencies 并与 allowBuilds 保持一致
+ * - pnpm 11+ 将 engineStrict 写入工作区配置，避免用户级严格 engines 设置阻断已验证的 Node 版本
  * - strictDepBuilds、minimumReleaseAge、blockExoticSubdeps 仅在未配置时写入 不覆盖用户的取值
  * @param data - pnpm-workspace.yaml 内容 会被直接修改
  * @param version - 当前pnpm版本 未知时传null
@@ -108,6 +110,7 @@ export const applyBuildCompat = (data: WorkspaceData, version: Version | null): 
 
   if (version && version.major >= 11) {
     delete data.onlyBuiltDependencies
+    if (typeof data.engineStrict !== 'boolean') data.engineStrict = false
   } else {
     data.onlyBuiltDependencies = dedupe([...onlyBuilt, ...Object.keys(allowBuilds)])
       .filter(dep => allowBuilds[dep] === true)
@@ -140,6 +143,7 @@ const KEY_ORDER = [
   'packages',
   'publicHoistPattern',
   'allowBuilds',
+  'engineStrict',
   'strictDepBuilds',
   'minimumReleaseAge',
   'blockExoticSubdeps',
