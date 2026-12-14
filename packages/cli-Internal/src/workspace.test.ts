@@ -88,6 +88,13 @@ describe('applyBuildCompat', () => {
     expect(data.engineStrict).toBe(true)
   })
 
+  it('保留使用环境变量表达式的 engineStrict', () => {
+    const expression = ['$', '{STRICT_ENGINES}'].join('')
+    const data = applyBuildCompat({ engineStrict: expression }, v('11.0.0'))
+
+    expect(data.engineStrict).toBe(expression)
+  })
+
   it('用户显式设为 false 的内置依赖保持不变', () => {
     const data = applyBuildCompat({ allowBuilds: { puppeteer: false } }, v('12.9.1'))
     expect(data.allowBuilds!.puppeteer).toBe(false)

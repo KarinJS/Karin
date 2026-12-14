@@ -43,7 +43,7 @@ export interface WorkspaceData {
   publicHoistPattern?: string[]
   onlyBuiltDependencies?: string[]
   allowBuilds?: Record<string, boolean>
-  engineStrict?: boolean
+  engineStrict?: boolean | string | null
   strictDepBuilds?: boolean
   minimumReleaseAge?: number
   blockExoticSubdeps?: boolean
@@ -110,7 +110,7 @@ export const applyBuildCompat = (data: WorkspaceData, version: Version | null): 
 
   if (version && version.major >= 11) {
     delete data.onlyBuiltDependencies
-    if (typeof data.engineStrict !== 'boolean') data.engineStrict = false
+    if (!Object.hasOwn(data, 'engineStrict')) data.engineStrict = false
   } else {
     data.onlyBuiltDependencies = dedupe([...onlyBuilt, ...Object.keys(allowBuilds)])
       .filter(dep => allowBuilds[dep] === true)

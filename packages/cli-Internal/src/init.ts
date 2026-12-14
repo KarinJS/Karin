@@ -330,11 +330,12 @@ const createConfigFile = (dir: string, force = false) => {
     /** 如果已存在 则合并一下配置 */
     const defData = fs.readFileSync(filePath, 'utf-8')
     const defParsed = JSON.parse(defData)
+    const targetData = fs.readFileSync(targetFile, 'utf-8')
     let targetParsed: unknown
     try {
-      targetParsed = JSON.parse(fs.readFileSync(targetFile, 'utf-8'))
+      targetParsed = JSON.parse(targetData)
     } catch (error) {
-      if (!force) throw error
+      if (!force || !(error instanceof SyntaxError)) throw error
 
       const backup = path.join(
         path.dirname(targetFile),

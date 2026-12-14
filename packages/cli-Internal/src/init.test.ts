@@ -323,6 +323,18 @@ describe('init', () => {
     expect(fs.readFileSync(path.join(path.dirname(config), backups[0]!), 'utf-8')).toBe('{invalid json')
   })
 
+  it('does not replace a configuration path when reading it fails', async () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"standalone"}')
+    fs.mkdirSync(path.join(dir, '@karinjs', 'config', 'config.json'), { recursive: true })
+    process.chdir(dir)
+    process.env.INIT_CWD = dir
+
+    await expect(init(true)).rejects.toThrow()
+
+    expect(fs.statSync(path.join(dir, '@karinjs', 'config', 'config.json')).isDirectory()).toBe(true)
+    expect(fs.readdirSync(path.join(dir, '@karinjs', 'config'))).not.toContain('.config.json.invalid-')
+  })
+
   it('keeps a package excluded from the enclosing workspace on the standalone initialization path', async () => {
     const packageDir = path.join(dir, 'excluded')
     fs.mkdirSync(path.join(packageDir, 'src'), { recursive: true })
