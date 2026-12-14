@@ -21,3 +21,24 @@ export const getPnpmVersion = (): Version | null => {
   }
   return PNPM_VERSION
 }
+
+/**
+ * 获取 pnpm 当前生效的 engine-strict 设置。
+ *
+ * 在临时目录读取，避免当前项目的 workspace 配置参与结果；这样可以在生成
+ * workspace 配置前保留用户通过全局配置或环境变量设置的严格 engines 策略。
+ * @returns true/false 表示已知设置，null 表示无法读取
+ */
+export const getPnpmEngineStrict = (): boolean | null => {
+  try {
+    const output = execSync('pnpm config get engine-strict', {
+      cwd: os.tmpdir(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).toString().trim().split(/\r?\n/).pop()?.trim().toLowerCase()
+    if (output === 'true') return true
+    if (output === 'false' || output === 'undefined') return false
+  } catch {
+    // 无法读取用户配置时不覆盖其可能存在的严格策略。
+  }
+  return null
+}

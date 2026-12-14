@@ -56,6 +56,7 @@ describe('applyBuildCompat', () => {
 
     expect(data).not.toHaveProperty('onlyBuiltDependencies')
     expect(data.allowBuilds).toMatchObject({ sharp: true, 'better-sqlite3': true })
+    expect(data.engineStrict).toBe(false)
     for (const dep of BUILD_DEPENDENCIES) {
       expect(data.allowBuilds![dep]).toBe(true)
     }
@@ -78,6 +79,32 @@ describe('applyBuildCompat', () => {
     const data = applyBuildCompat({ onlyBuiltDependencies: ['better-sqlite3'] }, null)
     expect(data.onlyBuiltDependencies).toContain('better-sqlite3')
     expect(data.onlyBuiltDependencies).toEqual(expect.arrayContaining(BUILD_DEPENDENCIES))
+    expect(data).not.toHaveProperty('engineStrict')
+  })
+
+  it('不覆盖用户显式设置的 engineStrict', () => {
+    const data = applyBuildCompat({ engineStrict: true }, v('11.0.0'))
+
+    expect(data.engineStrict).toBe(true)
+  })
+
+  it('用户全局启用严格 engines 时不添加 workspace 覆盖', () => {
+    const data = applyBuildCompat({}, v('11.0.0'), true)
+
+    expect(data).not.toHaveProperty('engineStrict')
+  })
+
+  it('无法读取用户 engines 设置时不添加 workspace 覆盖', () => {
+    const data = applyBuildCompat({}, v('11.0.0'), null)
+
+    expect(data).not.toHaveProperty('engineStrict')
+  })
+
+  it('保留使用环境变量表达式的 engineStrict', () => {
+    const expression = ['$', '{STRICT_ENGINES}'].join('')
+    const data = applyBuildCompat({ engineStrict: expression }, v('11.0.0'))
+
+    expect(data.engineStrict).toBe(expression)
   })
 
   it('用户显式设为 false 的内置依赖保持不变', () => {
@@ -108,6 +135,7 @@ describe('applyKarinWorkspace', () => {
       'packages',
       'publicHoistPattern',
       'allowBuilds',
+      'engineStrict',
       'strictDepBuilds',
       'minimumReleaseAge',
       'blockExoticSubdeps',

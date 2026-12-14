@@ -102,7 +102,17 @@ const initEnv = () => {
     const options = { file, old, data }
     listeners.emit(FILE_CHANGE, options)
     listeners.emit(`${FILE_CHANGE}:${name}`, options)
-  }, { parser })
+  }, {
+    parser: (content) => {
+      const data = parser(content)
+      // RUNTIME 位于默认 .env 的末尾，缺少它时可能仍在覆盖写入文件。
+      // 在解析阶段拒绝不完整内容，让 watcher 保留旧缓存并等待重试。
+      if (typeof data.RUNTIME?.value !== 'string') {
+        throw new Error('.env 缺少 RUNTIME 配置')
+      }
+      return data
+    },
+  })
 }
 
 /**
