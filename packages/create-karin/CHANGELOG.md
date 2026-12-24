@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.5](https://github.com/KarinJS/Karin/compare/create-karin-v1.3.4...create-karin-v1.3.5) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* initialize Karin in pnpm workspace packages ([#692](https://github.com/KarinJS/Karin/issues/692)) ([8c87cbc](https://github.com/KarinJS/Karin/commit/8c87cbc6d73016ca1fa5feb7847f94b01c067457))
+
 ## [1.3.4](https://github.com/KarinJS/Karin/compare/create-karin-v1.3.3...create-karin-v1.3.4) (2026-10-06)
 
 
