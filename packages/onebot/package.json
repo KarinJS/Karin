@@ -21,11 +21,11 @@
     "@types/ws": "^8.18.1",
     "eslint": "^9.29.0",
     "neostandard": "^0.12.1",
-    "ws": "^8.18.2"
+    "ws": "^8.23.0"
   },
   "peerDependencies": {
     "@types/ws": "^8.18.1",
-    "ws": "^8.18.2"
+    "ws": "^8.23.0"
   },
   "exports": {
     ".": {
